@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sohail-sarfaraz/open-integration-framework/blob/main/src/oif/schemas/oif-dead-letter.schema.json",
+  "title": "OIF dead-letter record",
+  "description": "Record written to the dead-letter queue. See docs/SPECIFICATION.md, Section 9.",
+  "type": "object",
+  "required": ["messageId", "flow", "reasonCode", "detail", "failedAt", "component", "attempts", "traceparent"],
+  "properties": {
+    "messageId": { "type": "string" },
+    "flow": { "type": "string" },
+    "reasonCode": {
+      "enum": [
+        "SCHEMA_INVALID", "SCHEMA_UNKNOWN_VERSION", "ENVELOPE_INVALID",
+        "AUTH_FAILED", "AUTHZ_DENIED", "INTEGRITY_FAILED",
+        "RETRY_EXHAUSTED", "COMPENSATION_FAILED"
+      ]
+    },
+    "detail": { "type": "string", "description": "Human-readable reason. Must not contain payload data." },
+    "failedAt": { "type": "string", "format": "date-time" },
+    "component": { "enum": ["ingress", "validation", "orchestrator", "delivery", "security"] },
+    "attempts": { "type": "integer", "minimum": 0 },
+    "traceparent": { "type": "string" },
+    "idempotencyKey": { "type": "string" },
+    "partitionKey": { "type": "string" },
+    "replayable": { "type": "boolean", "default": true }
+  },
+  "additionalProperties": false
+}

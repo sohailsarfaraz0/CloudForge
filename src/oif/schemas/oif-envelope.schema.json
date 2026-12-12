@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sohail-sarfaraz/open-integration-framework/blob/main/src/oif/schemas/oif-envelope.schema.json",
+  "title": "OIF message envelope",
+  "description": "CloudEvents 1.0 envelope with OIF extension attributes. See docs/SPECIFICATION.md, Section 3.",
+  "type": "object",
+  "required": [
+    "specversion", "id", "source", "type", "time", "dataschema",
+    "oifschemaversion", "oifidempotencykey", "oifflow", "traceparent", "data"
+  ],
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "format": "uri-reference" },
+    "type": { "type": "string", "minLength": 1 },
+    "time": { "type": "string", "format": "date-time" },
+    "dataschema": { "type": "string", "format": "uri" },
+    "datacontenttype": { "type": "string", "default": "application/json" },
+    "oifschemaversion": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "description": "Semantic version of the payload schema."
+    },
+    "oifidempotencykey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Stable key for the business operation. The same operation always carries the same key."
+    },
+    "oifpartitionkey": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Ordering key. Must not contain raw personal data."
+    },
+    "oifflow": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*@[0-9]+$",
+      "description": "Flow name and major version, e.g. prior-auth-status@1."
+    },
+    "traceparent": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$",
+      "description": "W3C Trace Context; preserved across retries and replays."
+    },
+    "data": {}
+  },
+  "additionalProperties": true
+}
