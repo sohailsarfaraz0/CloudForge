@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f2f4ef">
+    <title>OIF | Integration Control Room</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#overview" aria-label="OIF control room home">
+        <span class="brand-mark" aria-hidden="true">O</span>
+        <span><strong>OIF</strong><small>OPEN INTEGRATION FRAMEWORK</small></span>
+      </a>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a class="nav-link is-active" href="#overview">Overview</a>
+        <a class="nav-link" href="#console">Live console</a>
+        <a class="nav-link" href="#demo">Demo run</a>
+      </nav>
+      <div class="runtime-status"><span class="status-pulse"></span> LOCAL RUNTIME</div>
+    </header>
+
+    <main id="overview">
+      <section class="page-heading">
+        <div>
+          <p class="eyebrow">REFERENCE RUNTIME <span>/</span> PRIOR AUTHORIZATION</p>
+          <h1>Integration control room</h1>
+          <p class="lede">A live view of validation, delivery, recovery signals, and audit integrity.</p>
+        </div>
+        <div class="flow-tag"><span class="flow-tag-dot"></span><span id="flow-name">prior-auth-status@1</span></div>
+      </section>
+
+      <section class="flow-section" aria-labelledby="flow-title">
+        <div class="section-heading">
+          <div><p class="eyebrow">MESSAGE PATH</p><h2 id="flow-title">One event, visible at every hop</h2></div>
+          <span class="section-note">In-memory · synthetic data</span>
+        </div>
+        <div class="flow-map" aria-label="Payer system to provider system through OIF validation and broker">
+          <div class="flow-node source-node"><span class="node-index">01</span><strong>Payer system</strong><small>signed producer</small></div>
+          <span class="flow-arrow" aria-hidden="true"></span>
+          <div class="flow-node"><span class="node-index">02</span><strong>Gateway</strong><small>auth · schema · integrity</small></div>
+          <span class="flow-arrow" aria-hidden="true"></span>
+          <div class="flow-node broker-node"><span class="node-index">03</span><strong>Event broker</strong><small>ordered delivery</small></div>
+          <span class="flow-arrow" aria-hidden="true"></span>
+          <div class="flow-node target-node"><span class="node-index">04</span><strong>Provider system</strong><small>idempotent consumer</small></div>
+        </div>
+      </section>
+
+      <section class="metric-grid" aria-label="Runtime metrics">
+        <article class="metric metric-green"><span class="metric-label">DELIVERED</span><strong id="metric-delivered">0</strong><span>consumer acknowledgements</span></article>
+        <article class="metric metric-coral"><span class="metric-label">REJECTED</span><strong id="metric-rejected">0</strong><span>stopped at the boundary</span></article>
+        <article class="metric metric-ink"><span class="metric-label">AUDIT ENTRIES</span><strong id="metric-audit">0</strong><span>tamper-evident chain</span></article>
+        <article class="metric metric-amber"><span class="metric-label">DUPLICATES SKIPPED</span><strong id="metric-duplicates">0</strong><span>idempotency protection</span></article>
+      </section>
+
+      <section class="workspace" id="console">
+        <div class="workspace-main">
+          <div class="section-heading console-heading">
+            <div><p class="eyebrow">LIVE CONSOLE</p><h2>Send a status update</h2></div>
+            <span class="chain-badge" id="audit-status"><span class="badge-dot"></span> Checking audit chain</span>
+          </div>
+          <form id="event-form" class="event-form">
+            <label>Request ID<input id="request-id" name="requestId" value="PA-1001" maxlength="64" autocomplete="off" required></label>
+            <label>Status<select id="event-status" name="status"><option>submitted</option><option>pended</option><option>approved</option><option>denied</option></select></label>
+            <button class="button button-primary" type="submit">Send event <span aria-hidden="true">↗</span></button>
+          </form>
+          <div class="quick-actions">
+            <button class="button button-quiet" id="resend-button" type="button">Resend same event</button>
+            <button class="button button-outline" id="invalid-button" type="button">Try invalid status</button>
+            <span class="quick-hint" id="action-message" aria-live="polite">Submissions pass through the real OIF gateway.</span>
+          </div>
+
+          <div class="table-heading"><h3>Recent activity</h3><span id="activity-count">0 events</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>TIME</th><th>REQUEST</th><th>STATUS</th><th>RESULT</th><th>TRACE</th></tr></thead>
+              <tbody id="activity-rows"><tr><td class="empty-cell" colspan="5">No events yet. Send one to start the trace.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <aside class="trace-panel" aria-labelledby="trace-title">
+          <div class="panel-heading"><div><p class="eyebrow">OBSERVABILITY</p><h3 id="trace-title">Trace spans</h3></div><span class="trace-count" id="trace-count">0</span></div>
+          <p class="panel-copy" id="trace-caption">Choose an event to see its path through the runtime.</p>
+          <ol class="span-list" id="span-list"><li class="span-empty">Waiting for the first event</li></ol>
+          <div class="trace-id-row"><span>TRACE ID</span><code id="trace-id">—</code></div>
+        </aside>
+      </section>
+
+      <section class="lower-grid">
+        <section class="data-panel" aria-labelledby="deliveries-title">
+          <div class="section-heading compact-heading"><div><p class="eyebrow">CONSUMER</p><h2 id="deliveries-title">Delivered messages</h2></div><span class="live-label"><i></i> LIVE</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>REQUEST</th><th>STATUS</th><th>RECEIVED</th></tr></thead>
+              <tbody id="delivery-rows"><tr><td class="empty-cell" colspan="3">No messages delivered.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="data-panel dlq-panel" aria-labelledby="dlq-title">
+          <div class="section-heading compact-heading"><div><p class="eyebrow">BOUNDARY & DELIVERY FAILURES</p><h2 id="dlq-title">Dead-letter queue</h2></div><span class="dlq-count" id="dlq-count">0</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>REASON</th><th>COMPONENT</th><th>TIME</th></tr></thead>
+              <tbody id="dlq-rows"><tr><td class="empty-cell" colspan="3">No dead letters.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section class="demo-section" id="demo">
+        <div class="demo-intro"><p class="eyebrow">END-TO-END WALKTHROUGH</p><h2>Run the reference demo</h2><p>Runs the same synthetic prior-authorization scenarios from the project example in a fresh process.</p><button class="button button-dark" id="run-demo" type="button">Run full demo <span aria-hidden="true">↗</span></button></div>
+        <div class="demo-output-wrap"><div class="output-topline"><span>TERMINAL OUTPUT</span><span id="demo-status">READY</span></div><pre id="demo-output">The demo has not been run yet.</pre></div>
+      </section>
+
+      <footer class="page-footer"><span>OIF REFERENCE CORE · 0.1.0a1</span><span>Local only · no external services · synthetic records</span></footer>
+    </main>
+  </body>
+</html>

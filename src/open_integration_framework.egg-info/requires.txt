@@ -1,0 +1,7 @@
+jsonschema>=4.18
+
+[otel]
+opentelemetry-sdk>=1.20
+
+[test]
+pytest>=7
