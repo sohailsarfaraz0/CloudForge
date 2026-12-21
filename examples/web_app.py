@@ -1,6 +1,7 @@
 """Run a local browser dashboard or the Streamlit-hosted OIF dashboard."""
 from __future__ import annotations
 
+import html
 import json
 import os
 import subprocess
@@ -251,15 +252,15 @@ class StreamlitDashboard:
     def render() -> None:
         import streamlit as st
 
-        st.set_page_config(page_title="OIF Integration Control Room", layout="wide")
+        st.set_page_config(page_title="OIF | Integration Control Room", layout="wide")
         if "oif_dashboard" not in st.session_state:
             st.session_state["oif_dashboard"] = Dashboard()
         dashboard = st.session_state["oif_dashboard"]
-        st.title("OIF Integration Control Room")
-        st.caption(f"Reference runtime / {FLOW} / in-memory synthetic data")
+        st.markdown(f"<style>{StreamlitDashboard.css()}</style>", unsafe_allow_html=True)
 
-        def submit_event(status: str) -> None:
+        def submit_event(status: str | None = None) -> None:
             request_id = st.session_state.get("request_id", "").strip()
+            status = status or st.session_state["event_status"]
             valid_id = request_id and len(request_id) <= 64 and request_id.isascii() and all(
                 char.isalnum() or char in "._-" for char in request_id
             )
@@ -275,75 +276,10 @@ class StreamlitDashboard:
             elif event["result"] == "duplicate":
                 notice = ("warning", "Duplicate detected; the consumer side effect was skipped.")
             else:
-                notice = ("success", f"Event {event['result']}: {request_id} / {status}.")
+                notice = ("success", "Event accepted and runtime state refreshed.")
             st.session_state["event_notice"] = notice
 
-        with st.form("event_form"):
-            request_column, status_column, submit_column = st.columns([2, 1, 1])
-            with request_column:
-                st.text_input("Request ID", value="PA-1001", max_chars=64, key="request_id")
-            with status_column:
-                st.selectbox("Status", ["submitted", "pended", "approved", "denied"], key="event_status")
-            with submit_column:
-                st.write("")
-                submitted = st.form_submit_button("Send event", type="primary")
-        if submitted:
-            submit_event(st.session_state["event_status"])
-
-        resend_column, invalid_column, _ = st.columns([1, 1, 3])
-        with resend_column:
-            if st.button("Resend same event"):
-                submit_event(st.session_state["event_status"])
-        with invalid_column:
-            if st.button("Try invalid status"):
-                submit_event("lost")
-        if notice := st.session_state.get("event_notice"):
-            getattr(st, notice[0])(notice[1])
-
-        state = dashboard.state()
-        summary = state["summary"]
-        metrics = st.columns(4)
-        for column, label, key in zip(
-            metrics,
-            ("Delivered", "Rejected", "Audit entries", "Duplicates skipped"),
-            ("delivered", "rejected", "auditEntries", "duplicateSkips"),
-        ):
-            column.metric(label, summary[key])
-        (st.success if summary["auditChainValid"] else st.error)(
-            "Audit chain intact" if summary["auditChainValid"] else "Audit chain invalid"
-        )
-
-        activity_column, trace_column = st.columns([3, 2])
-        with activity_column:
-            st.subheader("Recent activity")
-            st.dataframe(state["activity"], hide_index=True, use_container_width=True)
-        with trace_column:
-            st.subheader("Trace spans")
-            traces = state["traces"]
-            if traces:
-                trace_ids = [trace["traceId"] for trace in traces]
-                selected_id = st.selectbox("Select trace", trace_ids, format_func=lambda value: next(
-                    f"{trace['requestId']} / {trace['status']} / {trace['result']}"
-                    for trace in traces if trace["traceId"] == value
-                ))
-                selected_trace = next(trace for trace in traces if trace["traceId"] == selected_id)
-                st.code(selected_id, language=None)
-                st.dataframe(selected_trace["spans"], hide_index=True, use_container_width=True)
-            else:
-                st.caption("Waiting for the first event.")
-
-        delivery_column, dead_letter_column = st.columns(2)
-        with delivery_column:
-            st.subheader("Delivered messages")
-            st.dataframe(state["deliveries"], hide_index=True, use_container_width=True)
-        with dead_letter_column:
-            st.subheader("Dead-letter queue")
-            st.metric("Records", summary["deadLetters"])
-            st.dataframe(state["deadLetterRecords"], hide_index=True, use_container_width=True)
-
-        st.subheader("End-to-end demo")
-
-        if st.button("Run full demo"):
+        def run_demo() -> None:
             demo_path = PROJECT_ROOT / "examples" / "prior_auth_demo.py"
             try:
                 result = subprocess.run(
@@ -358,9 +294,215 @@ class StreamlitDashboard:
                     output = output.decode("utf-8", errors="replace")
                 st.session_state["demo_output"] = f"Demo timed out.\n{output}"
                 st.session_state["demo_status"] = "FAILED"
-        if "demo_output" in st.session_state:
-            st.caption(st.session_state.get("demo_status", "READY"))
-            st.code(st.session_state["demo_output"], language="text")
+
+        # Callbacks run before the script body, so the state below already reflects the click.
+        state = dashboard.state()
+        summary = state["summary"]
+        traces = state["traces"]
+        esc = html.escape
+
+        def table(headers: tuple[str, ...], rows: list[list[str]], empty: str) -> str:
+            head = "".join(f"<th>{header}</th>" for header in headers)
+            body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
+            if not body:
+                body = f'<tr><td class="empty-cell" colspan="{len(headers)}">{empty}</td></tr>'
+            return f'<div class="table-wrap"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+        def clock(value: str) -> str:
+            return esc(value[11:19]) if value else "-"
+
+        st.markdown(
+            '<header class="topbar"><a class="brand"><span class="brand-mark">O</span>'
+            '<span><strong>OIF</strong><small>OPEN INTEGRATION FRAMEWORK</small></span></a>'
+            '<nav class="main-nav"><a class="nav-link is-active">Overview</a><a class="nav-link">Live console</a>'
+            '<a class="nav-link">Demo run</a></nav>'
+            '<div class="runtime-status"><span class="status-pulse"></span> LOCAL RUNTIME</div></header>'
+            '<section class="page-heading"><div><p class="eyebrow">REFERENCE RUNTIME <span>/</span> PRIOR AUTHORIZATION</p>'
+            '<h1>Integration control room</h1>'
+            '<p class="lede">A live view of validation, delivery, recovery signals, and audit integrity.</p></div>'
+            f'<div class="flow-tag"><span class="flow-tag-dot"></span><span>{esc(FLOW)}</span></div></section>'
+            '<section class="flow-section"><div class="section-heading"><div><p class="eyebrow">MESSAGE PATH</p>'
+            '<h2>One event, visible at every hop</h2></div><span class="section-note">In-memory &middot; synthetic data</span></div>'
+            '<div class="flow-map">'
+            '<div class="flow-node source-node"><span class="node-index">01</span><strong>Payer system</strong><small>signed producer</small></div>'
+            '<span class="flow-arrow"></span>'
+            '<div class="flow-node"><span class="node-index">02</span><strong>Gateway</strong><small>auth &middot; schema &middot; integrity</small></div>'
+            '<span class="flow-arrow"></span>'
+            '<div class="flow-node broker-node"><span class="node-index">03</span><strong>Event broker</strong><small>ordered delivery</small></div>'
+            '<span class="flow-arrow"></span>'
+            '<div class="flow-node target-node"><span class="node-index">04</span><strong>Provider system</strong><small>idempotent consumer</small></div>'
+            '</div></section>'
+            '<section class="metric-grid">'
+            f'<article class="metric metric-green"><span class="metric-label">DELIVERED</span><strong>{summary["delivered"]}</strong><span>consumer acknowledgements</span></article>'
+            f'<article class="metric metric-coral"><span class="metric-label">REJECTED</span><strong>{summary["rejected"]}</strong><span>stopped at the boundary</span></article>'
+            f'<article class="metric metric-ink"><span class="metric-label">AUDIT ENTRIES</span><strong>{summary["auditEntries"]}</strong><span>tamper-evident chain</span></article>'
+            f'<article class="metric metric-amber"><span class="metric-label">DUPLICATES SKIPPED</span><strong>{summary["duplicateSkips"]}</strong><span>idempotency protection</span></article>'
+            '</section>',
+            unsafe_allow_html=True,
+        )
+
+        with st.container(key="workspace"):
+            main_column, trace_column = st.columns([3, 1], gap="small")
+            with main_column:
+                valid = summary["auditChainValid"]
+                st.markdown(
+                    '<div class="section-heading console-heading"><div><p class="eyebrow">LIVE CONSOLE</p>'
+                    '<h2>Send a status update</h2></div>'
+                    f'<span class="chain-badge {"is-valid" if valid else "is-invalid"}"><span class="badge-dot"></span> '
+                    f'{"Audit chain intact" if valid else "Audit chain invalid"}</span></div>',
+                    unsafe_allow_html=True,
+                )
+                request_column, status_column, submit_column = st.columns([2, 1.4, 1])
+                with request_column:
+                    st.text_input("Request ID", value="PA-1001", max_chars=64, key="request_id")
+                with status_column:
+                    st.selectbox("Status", ["submitted", "pended", "approved", "denied"], key="event_status")
+                with submit_column:
+                    st.markdown('<div style="height:1.7rem"></div>', unsafe_allow_html=True)
+                    st.button("Send event \u2197", type="primary", key="send", on_click=submit_event, use_container_width=True)
+                resend_column, invalid_column, hint_column = st.columns([1, 1, 2.4])
+                with resend_column:
+                    st.button("Resend same event", key="resend", on_click=submit_event, use_container_width=True)
+                with invalid_column:
+                    st.button("Try invalid status", key="invalid", on_click=submit_event, args=("lost",), use_container_width=True)
+                with hint_column:
+                    kind, message = st.session_state.get("event_notice", ("info", "Submissions pass through the real OIF gateway."))
+                    st.markdown(f'<span class="quick-hint is-{kind}">{esc(message)}</span>', unsafe_allow_html=True)
+                separator = " \u00b7 "
+                activity_rows = [
+                    [
+                        clock(item["time"]), esc(item["requestId"]), esc(item["status"]),
+                        f'<span class="result-pill {esc(item["result"])}">'
+                        f'{esc(item["result"] + (separator + item["reasonCode"] if item.get("reasonCode") else ""))}</span>',
+                        f'<span class="trace-link">{esc(item["traceId"][:8])}&hellip;</span>',
+                    ]
+                    for item in state["activity"]
+                ]
+                count = len(state["activity"])
+                st.markdown(
+                    f'<div class="table-heading"><h3>Recent activity</h3><span>{count} recent event{"" if count == 1 else "s"}</span></div>'
+                    + table(("TIME", "REQUEST", "STATUS", "RESULT", "TRACE"), activity_rows, "No events yet. Send one to start the trace."),
+                    unsafe_allow_html=True,
+                )
+            with trace_column:
+                st.markdown(
+                    '<div class="panel-heading"><div><p class="eyebrow">OBSERVABILITY</p><h3>Trace spans</h3></div>'
+                    f'<span class="trace-count">{sum(len(trace["spans"]) for trace in traces)}</span></div>',
+                    unsafe_allow_html=True,
+                )
+                selected = traces[0] if traces else None
+                if traces:
+                    labels = {
+                        trace["traceId"]: f"{trace['requestId']} / {trace['status']} / {trace['result']}"
+                        for trace in traces
+                    }
+                    selected_id = st.selectbox(
+                        "Trace", list(labels), label_visibility="collapsed", format_func=labels.__getitem__,
+                    )
+                    selected = next(trace for trace in traces if trace["traceId"] == selected_id)
+                spans = "".join(
+                    f'<li class="span-item"><strong>{esc(span["name"])}</strong><small>{esc(span["component"])}</small></li>'
+                    for span in (selected["spans"] if selected else [])
+                ) or '<li class="span-empty">Waiting for the first event</li>'
+                caption = (
+                    f'{esc(selected["requestId"])} &middot; {esc(selected["status"])} &middot; {esc(selected["result"])}'
+                    if selected else "Choose an event to see its path through the runtime."
+                )
+                st.markdown(
+                    f'<p class="panel-copy">{caption}</p><ol class="span-list">{spans}</ol>'
+                    f'<div class="trace-id-row"><span>TRACE ID</span><code>{esc(selected["traceId"]) if selected else "-"}</code></div>',
+                    unsafe_allow_html=True,
+                )
+
+        delivery_rows = [
+            [esc(item["requestId"]), esc(item["status"]), clock(item["receivedAt"])] for item in state["deliveries"]
+        ]
+        dlq_rows = [
+            [esc(item["reasonCode"]), esc(item["component"]), clock(item["failedAt"])]
+            for item in state["deadLetterRecords"]
+        ]
+        st.markdown(
+            '<section class="lower-grid"><section class="data-panel"><div class="section-heading compact-heading">'
+            '<div><p class="eyebrow">CONSUMER</p><h2>Delivered messages</h2></div>'
+            '<span class="live-label"><i></i> LIVE</span></div>'
+            + table(("REQUEST", "STATUS", "RECEIVED"), delivery_rows, "No messages delivered.")
+            + '</section><section class="data-panel dlq-panel"><div class="section-heading compact-heading">'
+            '<div><p class="eyebrow">BOUNDARY &amp; DELIVERY FAILURES</p><h2>Dead-letter queue</h2></div>'
+            f'<span class="dlq-count">{summary["deadLetters"]}</span></div>'
+            + table(("REASON", "COMPONENT", "TIME"), dlq_rows, "No dead letters.")
+            + '</section></section>',
+            unsafe_allow_html=True,
+        )
+
+        with st.container(key="demo"):
+            intro_column, output_column = st.columns([1, 1.7], gap="large")
+            with intro_column:
+                st.markdown(
+                    '<div class="demo-intro"><p class="eyebrow">END-TO-END WALKTHROUGH</p><h2>Run the reference demo</h2>'
+                    '<p>Runs the same synthetic prior-authorization scenarios from the project example in a fresh process.</p></div>',
+                    unsafe_allow_html=True,
+                )
+                st.button("Run full demo \u2197", key="run_demo", on_click=run_demo)
+            with output_column:
+                demo_status = st.session_state.get("demo_status", "READY")
+                st.markdown(
+                    '<div class="demo-output-wrap"><div class="output-topline"><span>TERMINAL OUTPUT</span>'
+                    f'<span class="{"is-error" if demo_status == "FAILED" else ""}">{demo_status}</span></div>'
+                    f'<pre>{esc(st.session_state.get("demo_output", "The demo has not been run yet."))}</pre></div>',
+                    unsafe_allow_html=True,
+                )
+        st.markdown(
+            '<footer class="page-footer"><span>OIF REFERENCE CORE &middot; 0.1.0a1</span>'
+            '<span>Synthetic records &middot; in-memory runtime</span></footer>',
+            unsafe_allow_html=True,
+        )
+
+    @staticmethod
+    def css() -> str:
+        # Reuse the local dashboard stylesheet, minus rules that would restyle Streamlit's own widgets.
+        source = (WEB_ROOT / "styles.css").read_text(encoding="utf-8")
+        root_block = source[: source.index("}") + 1]
+        rules = [
+            line for line in source[source.index(".topbar {"):].splitlines()
+            if not line.strip().startswith(("main {", "input", "h1, h2, h3, p"))
+        ]
+        return root_block + "\n".join(rules) + """
+.stApp { background-color: var(--paper); background-image: radial-gradient(#d9e0d8 0.55px, transparent 0.55px); background-size: 15px 15px; overflow-x: hidden; }
+header[data-testid="stHeader"], footer, #MainMenu, [data-testid="stToolbar"], [data-testid="stDecoration"] { display: none !important; }
+.block-container { max-width: 1260px; padding: 0 28px 1rem; }
+.block-container .topbar { margin: 0 calc(50% - 50vw); padding: 0 max(28px, calc(50vw - 630px)); }
+.block-container .page-heading { margin-bottom: 0; }
+[data-testid="stMarkdownContainer"] p { margin: 0; }
+[data-testid="stMarkdownContainer"] .eyebrow { margin-bottom: 9px; }
+[data-testid="stMarkdownContainer"] .lede { margin: 0; }
+[data-testid="stVerticalBlock"] { gap: .6rem; }
+.st-key-workspace { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 22px 24px; margin-top: 4px; }
+.st-key-workspace [data-testid="stColumn"]:last-child { border-left: 1px solid var(--line); background: #f8faf7; padding: 4px 14px; margin: -22px -24px -22px 0; padding-top: 22px; }
+.st-key-workspace .table-heading { margin-top: 12px; }
+.st-key-workspace .trace-panel-spacer { height: 0; }
+.st-key-workspace .stSelectbox label, .st-key-workspace .stTextInput label { font-size: 10px; font-weight: 700; color: #58665e; }
+.st-key-workspace [data-baseweb="select"] > div, .st-key-workspace [data-baseweb="input"] { border-radius: 3px; border-color: #d6dfd6; background: #fff; font-size: 12px; }
+.stButton button { min-height: 2.35rem; border-radius: 3px; font-weight: 700; }
+.stButton button p { color: inherit; font-size: 11px; font-weight: 750; }
+.stButton button[kind="primary"] { border-color: var(--green); background: var(--green); color: #fff; }
+.stButton button[kind="primary"]:hover { border-color: var(--green-dark); background: var(--green-dark); }
+.stButton button[kind="secondary"] { border: 1px solid #d9e2d9; background: #f8faf7; color: #43534a; }
+.st-key-resend button, .st-key-invalid button { min-height: 1.95rem; }
+.st-key-resend button p, .st-key-invalid button p { font-size: 10px; }
+.st-key-invalid button { border-color: #e7c4be; background: #fff; color: #a34539; }
+.quick-hint { display: block; margin: .55rem 0 0 .4rem; font-size: 10px; color: #839087; }
+.quick-hint.is-error { color: #a43e33; }
+.quick-hint.is-warning { color: #88530e; }
+.quick-hint.is-success { color: var(--green-dark); }
+.lower-grid { margin-top: 0; }
+.st-key-demo { margin-top: 14px; padding: 23px 24px; border-radius: var(--radius); background: #203c31; color: #f4f7f1; }
+.st-key-demo .demo-intro h2 { margin-bottom: 8px; color: #f4f7f1; }
+.st-key-demo .stButton button { border: 1px solid #8fb89a; background: transparent; color: #f4f7f1; }
+.st-key-demo .stButton button:hover { background: #ffffff12; }
+.st-key-demo .demo-intro > p:not(.eyebrow) { margin-bottom: 15px; }
+.table-wrap table { margin: 0; }
+.table-wrap th, .table-wrap td { background: transparent; }
+"""
 
 def main() -> None:
     if StreamlitDashboard.is_active():
