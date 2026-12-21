@@ -10,7 +10,8 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 authors = [{ name = "Sohail Sarfaraz" }]
 requires-python = ">=3.10"
-dependencies = ["jsonschema>=4.18"]
+
+dependencies = ["jsonschema>=4.18", "streamlit>=1.35"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "License :: OSI Approved :: Apache Software License",

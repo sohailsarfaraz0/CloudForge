@@ -1,4 +1,4 @@
-"""Run a local browser dashboard for the in-process OIF reference runtime."""
+"""Run a local browser dashboard or the Streamlit-hosted OIF dashboard."""
 from __future__ import annotations
 
 import json
@@ -238,7 +238,135 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         print(f"{self.address_string()} - {format % args}")
 
+class StreamlitDashboard:
+    @staticmethod
+    def is_active() -> bool:
+        try:
+            from streamlit.runtime.scriptrunner import get_script_run_ctx
+        except ImportError:
+            return False
+        return get_script_run_ctx(suppress_warning=True) is not None
+
+    @staticmethod
+    def render() -> None:
+        import streamlit as st
+
+        st.set_page_config(page_title="OIF Integration Control Room", layout="wide")
+        if "oif_dashboard" not in st.session_state:
+            st.session_state["oif_dashboard"] = Dashboard()
+        dashboard = st.session_state["oif_dashboard"]
+        st.title("OIF Integration Control Room")
+        st.caption(f"Reference runtime / {FLOW} / in-memory synthetic data")
+
+        def submit_event(status: str) -> None:
+            request_id = st.session_state.get("request_id", "").strip()
+            valid_id = request_id and len(request_id) <= 64 and request_id.isascii() and all(
+                char.isalnum() or char in "._-" for char in request_id
+            )
+            if not valid_id:
+                st.session_state["event_notice"] = (
+                    "error", "Request ID must be 1-64 ASCII letters, numbers, dots, underscores, or hyphens."
+                )
+                return
+            response_status, response = dashboard.submit(request_id, status)
+            event = response["event"]
+            if response_status == 422:
+                notice = ("error", f"Rejected at the boundary: {event['reasonCode']}.")
+            elif event["result"] == "duplicate":
+                notice = ("warning", "Duplicate detected; the consumer side effect was skipped.")
+            else:
+                notice = ("success", f"Event {event['result']}: {request_id} / {status}.")
+            st.session_state["event_notice"] = notice
+
+        with st.form("event_form"):
+            request_column, status_column, submit_column = st.columns([2, 1, 1])
+            with request_column:
+                st.text_input("Request ID", value="PA-1001", max_chars=64, key="request_id")
+            with status_column:
+                st.selectbox("Status", ["submitted", "pended", "approved", "denied"], key="event_status")
+            with submit_column:
+                st.write("")
+                submitted = st.form_submit_button("Send event", type="primary")
+        if submitted:
+            submit_event(st.session_state["event_status"])
+
+        resend_column, invalid_column, _ = st.columns([1, 1, 3])
+        with resend_column:
+            if st.button("Resend same event"):
+                submit_event(st.session_state["event_status"])
+        with invalid_column:
+            if st.button("Try invalid status"):
+                submit_event("lost")
+        if notice := st.session_state.get("event_notice"):
+            getattr(st, notice[0])(notice[1])
+
+        state = dashboard.state()
+        summary = state["summary"]
+        metrics = st.columns(4)
+        for column, label, key in zip(
+            metrics,
+            ("Delivered", "Rejected", "Audit entries", "Duplicates skipped"),
+            ("delivered", "rejected", "auditEntries", "duplicateSkips"),
+        ):
+            column.metric(label, summary[key])
+        (st.success if summary["auditChainValid"] else st.error)(
+            "Audit chain intact" if summary["auditChainValid"] else "Audit chain invalid"
+        )
+
+        activity_column, trace_column = st.columns([3, 2])
+        with activity_column:
+            st.subheader("Recent activity")
+            st.dataframe(state["activity"], hide_index=True, use_container_width=True)
+        with trace_column:
+            st.subheader("Trace spans")
+            traces = state["traces"]
+            if traces:
+                trace_ids = [trace["traceId"] for trace in traces]
+                selected_id = st.selectbox("Select trace", trace_ids, format_func=lambda value: next(
+                    f"{trace['requestId']} / {trace['status']} / {trace['result']}"
+                    for trace in traces if trace["traceId"] == value
+                ))
+                selected_trace = next(trace for trace in traces if trace["traceId"] == selected_id)
+                st.code(selected_id, language=None)
+                st.dataframe(selected_trace["spans"], hide_index=True, use_container_width=True)
+            else:
+                st.caption("Waiting for the first event.")
+
+        delivery_column, dead_letter_column = st.columns(2)
+        with delivery_column:
+            st.subheader("Delivered messages")
+            st.dataframe(state["deliveries"], hide_index=True, use_container_width=True)
+        with dead_letter_column:
+            st.subheader("Dead-letter queue")
+            st.metric("Records", summary["deadLetters"])
+            st.dataframe(state["deadLetterRecords"], hide_index=True, use_container_width=True)
+
+        st.subheader("End-to-end demo")
+
+        if st.button("Run full demo"):
+            demo_path = PROJECT_ROOT / "examples" / "prior_auth_demo.py"
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(demo_path)], cwd=PROJECT_ROOT, capture_output=True,
+                    text=True, timeout=20, check=False,
+                )
+                st.session_state["demo_output"] = result.stdout or result.stderr or "Demo finished without output."
+                st.session_state["demo_status"] = "COMPLETE" if result.returncode == 0 else "FAILED"
+            except subprocess.TimeoutExpired as error:
+                output = error.stdout or ""
+                if isinstance(output, bytes):
+                    output = output.decode("utf-8", errors="replace")
+                st.session_state["demo_output"] = f"Demo timed out.\n{output}"
+                st.session_state["demo_status"] = "FAILED"
+        if "demo_output" in st.session_state:
+            st.caption(st.session_state.get("demo_status", "READY"))
+            st.code(st.session_state["demo_output"], language="text")
+
 def main() -> None:
+    if StreamlitDashboard.is_active():
+        StreamlitDashboard.render()
+        return
+
     port = int(os.environ.get("OIF_WEB_PORT", "8765"))
     DashboardHandler.dashboard = Dashboard()
     server = ThreadingHTTPServer(("127.0.0.1", port), DashboardHandler)
